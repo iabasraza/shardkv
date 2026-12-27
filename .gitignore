@@ -1,0 +1,23 @@
+# Binaries
+/kvstore
+/kvcli
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test & coverage output
+*.test
+*.out
+coverage.txt
+
+# Local WAL / data directories
+*.wal
+*.wal.tmp
+/data/
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
