@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -12,11 +14,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/iabasraza/shardkv/internal/inspector"
 	"github.com/iabasraza/shardkv/internal/kv"
 )
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:6380", "TCP listen address")
+	httpAddr := flag.String("http-addr", "", "optional HTTP inspector listen address (e.g. 127.0.0.1:8081)")
 	dataDir := flag.String("data-dir", "", "directory for write-ahead log persistence (empty = in-memory only)")
 	fsyncStr := flag.String("fsync", "everysec", "WAL fsync mode: always, everysec, or none")
 	shards := flag.Int("shards", kv.DefaultShards, "number of lock shards (rounded up to power of 2)")
@@ -97,6 +101,31 @@ func main() {
 		}()
 	}
 
+	if *httpAddr != "" {
+		adminSrv := &http.Server{
+			Addr:              *httpAddr,
+			Handler:           inspector.NewHandler(store, time.Second),
+			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+		bg.Add(1)
+		go func() {
+			defer bg.Done()
+			logger.Info("kvstore inspector listening", "addr", *httpAddr)
+			if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Warn("inspector server error", "err", err)
+			}
+		}()
+		bg.Add(1)
+		go func() {
+			defer bg.Done()
+			<-ctx.Done()
+			sdCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = adminSrv.Shutdown(sdCtx)
+		}()
+	}
+
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		logger.Error("failed to listen", "addr", *addr, "err", err)
@@ -107,6 +136,7 @@ func main() {
 
 	logger.Info("kvstore listening",
 		"addr", ln.Addr().String(),
+		"http_addr", *httpAddr,
 		"shards", *shards,
 		"max_bytes", *maxBytes,
 		"max_conns", *maxConns,
@@ -128,6 +158,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	stop()
 	bg.Wait()
 	logger.Info("kvstore shut down cleanly")
 }

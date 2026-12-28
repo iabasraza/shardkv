@@ -1,6 +1,7 @@
 # Binaries
 /kvstore
 /kvcli
+/proxy
 *.exe
 *.exe~
 *.dll
